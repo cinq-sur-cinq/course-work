@@ -1,6 +1,6 @@
 """Reed–Solomon coursework package."""
 
-from .codec import RS
+from .codec import DecodedWord, RS, UncorrectableError
 from .field import GF256
 
-__all__ = ["GF256", "RS"]
+__all__ = ["DecodedWord", "GF256", "RS", "UncorrectableError"]
