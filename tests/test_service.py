@@ -98,3 +98,11 @@ def test_missing_payload_and_malformed_json_return_422():
     for response in (missing, malformed):
         assert response.status_code == 422
         assert response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_non_finite_numbers_return_a_serializable_422(token):
+    body = '{"message":[' + '0,' * 222 + token + ']}'
+    response = request("POST", "/encode", content=body, headers={"Content-Type": "application/json"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "message", 222]

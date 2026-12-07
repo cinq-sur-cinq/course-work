@@ -1,8 +1,11 @@
 """HTTP interface for the fixed Reed–Solomon codec."""
 
+from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .codec import K, M, N, RS, UncorrectableError
@@ -41,6 +44,16 @@ app = FastAPI(title="Reed–Solomon RS(255, 223)")
 codec = RS()
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
+    # Keep offending values out of the response, even when they are not valid JSON.
+    detail = [
+        {"loc": issue["loc"], "msg": issue["msg"], "type": issue["type"]}
+        for issue in error.errors()
+    ]
+    return JSONResponse(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, content={"detail": detail})
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -56,7 +69,7 @@ def decode(request: DecodeRequest) -> DecodedResponse:
     try:
         result = codec.decode(request.codeword)
     except UncorrectableError as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(error)) from error
     return DecodedResponse(
         message=list(result.message),
         codeword=list(result.codeword),
