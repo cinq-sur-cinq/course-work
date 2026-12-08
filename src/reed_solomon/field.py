@@ -1,4 +1,4 @@
-"""Arithmetic in GF(2^8) with primitive polynomial 0x11D."""
+"""Byte math for the codec, using the field polynomial 0x11D."""
 
 FIELD_DEGREE = 8
 FIELD_SIZE = 1 << FIELD_DEGREE
@@ -8,7 +8,7 @@ _ORDER = FIELD_SIZE - 1
 
 
 class GF256:
-    """Operate on field elements represented by integers from 0 to 255."""
+    """Each field element fits in one byte."""
 
     def __init__(self) -> None:
         exponents = [0] * _ORDER
@@ -17,6 +17,7 @@ class GF256:
         for exponent in range(_ORDER):
             exponents[exponent] = value
             logarithms[value] = exponent
+            # alpha is 2, so shift left and fold the x^8 term back into the byte.
             value <<= 1
             if value & FIELD_SIZE:
                 value ^= PRIMITIVE_POLYNOMIAL
@@ -25,16 +26,19 @@ class GF256:
 
     @staticmethod
     def add(a: int, b: int) -> int:
+        # add and subtract both come down to XOR here.
         return a ^ b
 
     subtract = add
 
     def multiply(self, a: int, b: int) -> int:
+        """Add the logs. Powers wrap around after 255 steps."""
         if a == 0 or b == 0:
             return 0
         return self.exponents[(self.logarithms[a] + self.logarithms[b]) % _ORDER]
 
     def divide(self, a: int, b: int) -> int:
+        """Same idea as multiply, with the logs subtracted."""
         if b == 0:
             raise ZeroDivisionError("division by zero in GF(256)")
         if a == 0:
@@ -45,6 +49,8 @@ class GF256:
         return self.divide(1, value)
 
     def power(self, value: int, exponent: int) -> int:
+        """Multiply the log by the exponent and wrap back into the table."""
+        # handle zero before going near the log table. zero has no log.
         if exponent == 0:
             return 1
         if value == 0:

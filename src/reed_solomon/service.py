@@ -1,4 +1,4 @@
-"""HTTP interface for the fixed Reed–Solomon codec."""
+"""JSON requests in, codec results out."""
 
 from http import HTTPStatus
 from typing import Annotated
@@ -17,6 +17,7 @@ Symbol = Annotated[int, Field(strict=True, ge=0, lt=FIELD_SIZE)]
 class CodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # callers can leave these out. The codec only has one set of parameters.
     n: Annotated[int, Field(strict=True, ge=N, le=N)] = N
     k: Annotated[int, Field(strict=True, ge=K, le=K)] = K
     m: Annotated[int, Field(strict=True, ge=M, le=M)] = M
@@ -41,12 +42,13 @@ class DecodedResponse(BaseModel):
 
 
 app = FastAPI(title="Reed–Solomon RS(255, 223)")
+# build the lookup tables and generator once for both routes.
 codec = RS()
 
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
-    # Keep offending values out of the response, even when they are not valid JSON.
+    # leave the bad value out. A NaN in the response would turn this 422 into a 500.
     detail = [
         {"loc": issue["loc"], "msg": issue["msg"], "type": issue["type"]}
         for issue in error.errors()
@@ -61,11 +63,13 @@ def health() -> dict[str, str]:
 
 @app.post("/encode")
 def encode(request: EncodeRequest) -> EncodedResponse:
+    # send the bytes back as a JSON array of numbers.
     return EncodedResponse(codeword=list(codec.encode(request.message)))
 
 
 @app.post("/decode", responses={409: {"description": "Uncorrectable codeword"}})
 def decode(request: DecodeRequest) -> DecodedResponse:
+    """Send back the message, fixed word and the positions that changed."""
     try:
         result = codec.decode(request.codeword)
     except UncorrectableError as error:

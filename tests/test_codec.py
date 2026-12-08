@@ -4,6 +4,7 @@ import pytest
 
 from reed_solomon import DecodedWord, RS, UncorrectableError
 
+# the generator and parity here come from the assignment PDF.
 MESSAGE = bytes(range(223))
 GENERATOR = bytes.fromhex(
     "01 74 40 34 AE 36 7E 10 C2 A2 21 21 9D B0 C5 E1"
@@ -36,6 +37,7 @@ def test_published_four_error_vector(codec):
 
 
 def test_sixteen_errors_across_message_and_parity(codec):
+    # hit both the message and the parity, including the two ends of the word.
     positions = (0, 1, 9, 15, 44, 80, 119, 147, 176, 199, 222, 223, 230, 242, 253, 254)
     received = bytearray(CODEWORD)
     for position, error in zip(positions, range(1, 17), strict=True):

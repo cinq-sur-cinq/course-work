@@ -9,7 +9,7 @@ def field():
 
 
 def reference_product(a: int, b: int) -> int:
-    """Multiply binary polynomials directly and then reduce modulo 0x11D."""
+    """Do the bit math by hand here as a check on the lookup tables."""
     product = 0
     for bit in range(8):
         if b & (1 << bit):

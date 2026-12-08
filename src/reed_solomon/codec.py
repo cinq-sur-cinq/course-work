@@ -1,4 +1,4 @@
-"""Systematic RS(255, 223) over GF(256)."""
+"""223 message bytes, 32 parity bytes. The message goes first."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,7 +15,7 @@ MAX_ERRORS = PARITY_SYMBOLS // 2
 
 
 class UncorrectableError(ValueError):
-    """The received word has no valid correction within the decoding radius."""
+    """Raised when the decoder can't find a valid fix within 16 errors."""
 
     def __init__(self) -> None:
         super().__init__(f"The received word cannot be corrected within {MAX_ERRORS} symbol errors.")
@@ -29,6 +29,7 @@ class DecodedWord:
 
 
 def _validated_bytes(symbols: Sequence[int], size: int, name: str) -> bytes:
+    # callers using the codec directly need the same size and byte checks.
     if len(symbols) != size:
         raise ValueError(f"{name} must contain exactly {size} symbols")
     for position, symbol in enumerate(symbols):
@@ -38,7 +39,7 @@ def _validated_bytes(symbols: Sequence[int], size: int, name: str) -> bytes:
 
 
 class RS:
-    """A fixed-length Reed–Solomon codec with its first generator root at 1."""
+    """RS(255, 223), with the generator roots starting at alpha^0."""
 
     def __init__(self, n: int = N, k: int = K, m: int = M) -> None:
         if any(type(value) is not int for value in (n, k, m)) or (n, k, m) != (N, K, M):
@@ -46,6 +47,7 @@ class RS:
         self.n, self.k, self.m = n, k, m
         self.field = GF256()
         self._polynomials = Polynomials(self.field)
+        # every valid codeword evaluates to zero at these 32 roots.
         self._roots = tuple(
             self.field.power(PRIMITIVE_ELEMENT, exponent)
             for exponent in range(FIRST_ROOT, FIRST_ROOT + PARITY_SYMBOLS)
@@ -53,24 +55,28 @@ class RS:
         self.generator = tuple(self._polynomials.from_roots(self._roots))
 
     def encode(self, message: Sequence[int]) -> bytes:
-        """Return the message followed by its 32 parity symbols."""
+        """Keep the original message up front and append its parity."""
         data = _validated_bytes(message, self.k, "message")
+        # shift the message by 32 places before dividing. Pad the remainder
+        # back out in case long division trimmed any leading zeros.
         _, remainder = self._polynomials.divmod(data + bytes(PARITY_SYMBOLS), self.generator)
         return data + bytes(remainder).rjust(PARITY_SYMBOLS, b"\x00")
 
     def syndromes(self, codeword: Sequence[int]) -> tuple[int, ...]:
-        """Evaluate the received polynomial at the generator roots."""
+        """Check the received word at each generator root."""
         data = _validated_bytes(codeword, self.n, "codeword")
         return tuple(self._polynomials.evaluate(data, root) for root in self._roots)
 
     def decode(self, codeword: Sequence[int]) -> DecodedWord:
-        """Correct the received word and report the changed zero-based positions."""
+        """Work out where the errors are, then what to XOR into those bytes."""
         syndromes = self.syndromes(codeword)
         received = bytes(codeword)
+        # all zeros means this word is already valid.
         if not any(syndromes):
             return DecodedWord(received[:self.k], received, ())
 
         locator = self._berlekamp_massey(syndromes)
+        # the locator degree tells us how many distinct bad positions to expect.
         error_count = len(locator) - 1
         if not 1 <= error_count <= MAX_ERRORS:
             raise UncorrectableError()
@@ -84,13 +90,15 @@ class RS:
         for (position, _), magnitude in zip(roots, magnitudes, strict=True):
             corrected[position] ^= magnitude
 
+        # check the fixed word against every generator root before returning it.
         if any(self.syndromes(corrected)):
             raise UncorrectableError()
         result = bytes(corrected)
         return DecodedWord(result[:self.k], result, tuple(position for position, _ in roots))
 
     def _berlekamp_massey(self, syndromes: Sequence[int]) -> list[int]:
-        # The recurrence uses ascending powers of x. Reverse the result for Polynomials.
+        """Find the shortest recurrence that fits the syndromes."""
+        # low powers first for the recurrence. Flip the order again at the end.
         locator = [1] + [0] * len(syndromes)
         previous = locator.copy()
         degree = 0
@@ -98,6 +106,7 @@ class RS:
         last_discrepancy = 1
 
         for index, value in enumerate(syndromes):
+            # XOR the actual syndrome with the one predicted by the recurrence.
             discrepancy = value
             for power in range(1, degree + 1):
                 discrepancy ^= self.field.multiply(locator[power], syndromes[index - power])
@@ -106,10 +115,12 @@ class RS:
                 continue
 
             saved = locator.copy()
+            # shift and scale the saved polynomial to cancel this discrepancy.
             scale = self.field.divide(discrepancy, last_discrepancy)
             for power, coefficient in enumerate(previous[:len(locator) - shift], start=shift):
                 locator[power] ^= self.field.multiply(scale, coefficient)
             if 2 * degree <= index:
+                # the recurrence grew, so save its old state for the next update.
                 degree = index + 1 - degree
                 previous = saved
                 last_discrepancy = discrepancy
@@ -120,9 +131,10 @@ class RS:
         return list(reversed(locator[:degree + 1]))
 
     def _chien_search(self, locator: Sequence[int]) -> list[tuple[int, int]]:
+        """Try each byte position and keep the ones where the locator is zero."""
         roots = []
         for position in range(self.n):
-            # Byte 0 is the coefficient of x^(n-1).
+            # byte 0 goes with x^(n-1), so test alpha^-(n-1) there.
             exponent = self.n - 1 - position
             inverse_root = self.field.power(PRIMITIVE_ELEMENT, -exponent)
             if self._polynomials.evaluate(locator, inverse_root) == 0:
@@ -135,6 +147,8 @@ class RS:
         locator: Sequence[int],
         roots: Sequence[tuple[int, int]],
     ) -> list[int]:
+        """Find the byte to XOR at each position found by Chien search."""
+        # keep degrees 0 through 31 of syndrome times locator. That's Omega.
         product = self._polynomials.multiply(tuple(reversed(syndromes)), locator)
         evaluator = product[-PARITY_SYMBOLS:]
         derivative = self._polynomials.derivative(locator)
@@ -145,6 +159,7 @@ class RS:
             if numerator == 0 or denominator == 0:
                 raise UncorrectableError()
             ratio = self.field.divide(numerator, denominator)
+            # the X^(1-b) factor accounts for where the generator roots start.
             root = self.field.inverse(inverse_root)
             magnitudes.append(self.field.multiply(ratio, self.field.power(root, 1 - FIRST_ROOT)))
         return magnitudes

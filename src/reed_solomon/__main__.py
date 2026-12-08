@@ -1,4 +1,4 @@
-"""Run the HTTP service with python -m reed_solomon."""
+"""Start the server with python -m reed_solomon."""
 
 from argparse import ArgumentParser
 

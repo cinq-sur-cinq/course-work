@@ -1,4 +1,4 @@
-"""Demonstrate encoding and correction using the HTTP service."""
+"""Quick HTTP demo. Encode some text, damage it, get it back."""
 
 from argparse import ArgumentParser
 
@@ -11,11 +11,13 @@ ERRORS = ((0, 0x01), (1, 0x02), (222, 0x04), (254, 0x08))
 
 def run_demo(client: httpx.Client) -> None:
     text = "Коды Рида–Соломона исправляют ошибки."
+    # the service wants 223 bytes, so fill out the rest with zeros.
     message = text.encode("utf-8").ljust(K, b"\x00")
     encoded = client.post("/encode", json={"message": list(message)})
     encoded.raise_for_status()
     codeword = encoded.json()["codeword"]
 
+    # damage a copy so there's still a clean word to compare against.
     received = codeword.copy()
     positions = [position for position, _ in ERRORS]
     for position, magnitude in ERRORS:
